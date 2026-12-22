@@ -10,11 +10,21 @@ public final class AudioChoice {
   public final String id, suffix, trackId, label;
   public final int bitrate;
 
+  private final boolean automatic;
+  private final int selectedBps;
+
   private static String safe(String s) {
     return s == null ? "" : s;
   }
 
   public AudioChoice(String id, String suffix, String trackId, int bitrate, String label) {
+    this(id, suffix, trackId, bitrate, label, false, 0);
+  }
+
+  private AudioChoice(String id, String suffix, String trackId, int bitrate, String label,
+      boolean automatic, int selectedBps) {
+    this.automatic = automatic;
+    this.selectedBps = selectedBps;
     this.id = safe(id);
     this.suffix = suffix;
     this.trackId = safe(trackId);
@@ -22,12 +32,27 @@ public final class AudioChoice {
     this.label = label;
   }
 
+  // YouTube informa bits/s por archivo. El promedio del formato está en kbit/s.
+  static int rate(int reported, int nominal) {
+    return reported > 0 ? reported : Math.max(0, nominal) * 1000;
+  }
+
+  private static int bps(AudioStream stream) {
+    return rate(stream.getBitrate(), stream.getAverageBitrate());
+  }
+
+  public static AudioChoice maximum(AudioStream stream) {
+    AudioChoice c = of(stream);
+    return new AudioChoice(c.id, c.suffix, c.trackId, c.bitrate, "Máxima · " + c.label,
+        true, bps(stream));
+  }
+
   // Extrae los datos del formato y prepara el texto que verá el usuario.
   public static AudioChoice of(AudioStream s) {
     String label =
         s.getFormat().getName()
             + " · "
-            + (s.getAverageBitrate() > 0 ? s.getAverageBitrate() + " kb/s" : "tasa no indicada");
+            + (bps(s) > 0 ? Math.round(bps(s) / 1000.0) + " kb/s" : "tasa no indicada");
     if (s.getAudioTrackName() != null && !s.getAudioTrackName().isEmpty())
       label += " · " + s.getAudioTrackName();
     return new AudioChoice(
@@ -45,7 +70,14 @@ public final class AudioChoice {
 
   // Busca una dirección nueva para la misma calidad; avisa si dejó de estar disponible.
   public AudioStream resolve(List<AudioStream> streams) throws IOException {
-    for (AudioStream s : streams) if (matches(s)) return s;
+    AudioStream best = null;
+    for (AudioStream s : streams) {
+      if (!automatic && matches(s)) return s;
+      if (automatic && trackId.equals(safe(s.getAudioTrackId()))
+          && (matches(s) || bps(s) >= selectedBps)
+          && (best == null || bps(s) > bps(best))) best = s;
+    }
+    if (best != null) return best;
     throw new IOException(
         "La calidad elegida ya no está disponible. Pulsa Calidad para elegir otra.");
   }
@@ -57,6 +89,8 @@ public final class AudioChoice {
         .put("suffix", suffix)
         .put("trackId", trackId)
         .put("bitrate", bitrate)
+        .put("automatic", automatic)
+        .put("selectedBps", selectedBps)
         .put("label", label);
   }
 
@@ -67,13 +101,13 @@ public final class AudioChoice {
         o.getString("suffix"),
         o.optString("trackId", ""),
         o.getInt("bitrate"),
-        o.getString("label"));
+        o.getString("label"), o.optBoolean("automatic", false), o.optInt("selectedBps", 0));
   }
 
   // Filtra M4A y WebM descargables, elimina duplicados y ordena por bitrate.
   public static List<AudioStream> available(List<AudioStream> input) {
     List<AudioStream> out = new ArrayList<>();
-    Set<String> seen = new HashSet<>();
+    Map<String, AudioStream> seen = new LinkedHashMap<>();
     for (AudioStream s : input)
       if (s.isUrl()
           && s.getFormat() != null
@@ -81,9 +115,11 @@ public final class AudioChoice {
               || s.getFormat().getSuffix().equals("webm"))) {
         AudioChoice c = of(s);
         String key = c.id + "\n" + c.suffix + "\n" + c.trackId + "\n" + c.bitrate;
-        if (seen.add(key)) out.add(s);
+        AudioStream previous = seen.get(key);
+        if (previous == null || bps(s) > bps(previous)) seen.put(key, s);
       }
-    out.sort((a, b) -> Integer.compare(b.getAverageBitrate(), a.getAverageBitrate()));
+    out.addAll(seen.values());
+    out.sort((a, b) -> Integer.compare(bps(b), bps(a)));
     return out;
   }
 }

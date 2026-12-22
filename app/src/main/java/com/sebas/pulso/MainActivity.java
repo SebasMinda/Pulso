@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
   private ImageView playerCover, miniCover;
   private TextView artist, miniTitle, miniSubtitle, libraryCount;
   private Button saveOnlineButton;
+  private String savedQuality = "";
   private final Set<Button> primaryButtons = Collections.newSetFromMap(new WeakHashMap<>());
   private Button duplicatesButton;
   private Button miniPlay;
@@ -1800,19 +1801,21 @@ public class MainActivity extends Activity {
                   lookupBusy = false;
                   controls();
                   if (editing == null) {
-                    useAudioQuality(url, info, null, direct, AudioChoice.of(list.get(0)));
+                    useAudioQuality(url, info, null, direct, AudioChoice.maximum(list.get(0)));
                     return;
                   }
-                  String[] options = new String[list.size()];
+                  String[] options = new String[list.size() + 1];
+                  options[0] = AudioChoice.maximum(list.get(0)).label;
                   for (int i = 0; i < list.size(); i++)
-                    options[i] = AudioChoice.of(list.get(i)).label;
+                    options[i + 1] = AudioChoice.of(list.get(i)).label;
                   new AlertDialog.Builder(this)
                       .setTitle(info.getName())
                       .setItems(
                           options,
                           (d, w) ->
                               useAudioQuality(
-                                  url, info, editing, false, AudioChoice.of(list.get(w))))
+                                  url, info, editing, false, w == 0 ? AudioChoice.maximum(list.get(0))
+                                      : AudioChoice.of(list.get(w - 1))))
                       .setNegativeButton("Cerrar", null)
                       .show();
                   downloadStatus("Elige la calidad de esta canción del listado.");
@@ -1985,7 +1988,7 @@ public class MainActivity extends Activity {
                       info.getName(),
                       thumbnail(info.getThumbnails()),
                       info.getUploaderName() == null ? "" : info.getUploaderName(),
-                      AudioChoice.of(audio.get(0))));
+                      AudioChoice.maximum(audio.get(0))));
             } catch (Exception e) {
               errors++;
             }
@@ -2221,6 +2224,7 @@ public class MainActivity extends Activity {
 
   /** Publica en la biblioteca solo archivos que el descargador ya terminó de guardar. */
   private void addDownloadedTrack(DownloadQueue.Entry entry, Track downloaded, boolean queued) {
+    savedQuality = entry.quality.label;
     tracks.add(downloaded);
     if (queued) downloadQueue.complete(entry.url);
     saveLibraryAndQueue();
@@ -2251,7 +2255,7 @@ public class MainActivity extends Activity {
     } else if (cancelled) {
       downloadStatus("Descarga detenida. Tu lista se conserva.");
     } else if (completed > 0) {
-      downloadStatus("✓ Canción descargada y guardada en tu biblioteca.");
+      downloadStatus("✓ Guardada en tu biblioteca · " + savedQuality);
     } else if (omitted > 0) {
       downloadStatus("Ya tienes esta canción. No se descargó otra copia.");
     } else if (errors == 0) {

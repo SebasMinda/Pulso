@@ -53,6 +53,7 @@ public final class TrackDownloader {
   public Track download(DownloadQueue.Entry entry, Progress progress) throws Exception {
     // Un flujo temporal puede haber caducado: vuelve a consultar la misma calidad una vez.
     // Si el servidor vuelve a denegar el acceso, no se insiste ni se cambia de origen.
+    AudioChoice requested = entry.quality;
     boolean direct = DirectAudio.supports(entry.url) && "direct".equals(entry.quality.id);
     for (int attempt = 0; ; attempt++) {
       File partial = null;
@@ -65,7 +66,8 @@ public final class TrackDownloader {
         } else {
           StreamInfo info = StreamInfo.getInfo(ServiceList.YouTube, entry.url);
           checkCancellation();
-          AudioStream audio = entry.quality.resolve(AudioChoice.available(info.getAudioStreams()));
+          AudioStream audio = requested.resolve(AudioChoice.available(info.getAudioStreams()));
+          entry.quality = AudioChoice.of(audio);
           address = audio.getContent();
           suffix = audio.getFormat().getSuffix();
         }

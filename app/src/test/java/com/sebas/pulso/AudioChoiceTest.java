@@ -45,4 +45,25 @@ public class AudioChoiceTest {
     assertEquals(2, options.size());
     assertSame(a, options.get(0));
   }
+
+  @Test public void usesStreamRateBeforeFormatEstimate() {
+    assertEquals(137650, AudioChoice.rate(137650, 160));
+    assertEquals(160000, AudioChoice.rate(-1, 160));
+  }
+
+  @Test public void automaticUpgradeKeepsTrackAndManualSelection() throws Exception {
+    AudioStream old = audio("140", "https://old", 128, "original");
+    AudioStream better = audio("141", "https://better", 256, "original");
+    AudioStream dub = audio("other", "https://dub", 320, "dub");
+    List<AudioStream> fresh = Arrays.asList(dub, old, better);
+    AudioChoice restored = AudioChoice.fromJson(AudioChoice.maximum(old).json());
+    assertSame(better, restored.resolve(fresh));
+    assertSame(old, AudioChoice.of(old).resolve(fresh));
+  }
+
+  @Test(expected = IOException.class)
+  public void maximumDoesNotReplaceMissingTrackWithLowerFormat() throws Exception {
+    AudioChoice.maximum(audio("141", "https://old", 256, "original"))
+        .resolve(Collections.singletonList(audio("140", "https://low", 128, "original")));
+  }
 }

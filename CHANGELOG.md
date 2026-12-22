@@ -1,3 +1,9 @@
+Pulso 0.19.1
+
+- Calidad Máxima automática en nuevas descargas. Prioriza la tasa informada por archivo y revisa mejoras de la misma pista al descargar.
+- Conserva las selecciones manuales. Puedes cambiar los pendientes antiguos a Máxima desde Calidad.
+- Muestra formato y tasa de la descarga individual completada.
+
 Pulso 0.19.0
 
 - Explorar permite escuchar canciones en línea antes de descargarlas, con avance, reproducción en segundo plano y controles de música.
