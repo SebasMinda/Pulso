@@ -73,7 +73,9 @@ public final class SongDuplicates {
   private static String source(Track track) {
     // Las bibliotecas anteriores no guardaban sourceUrl, pero sí la miniatura original de YouTube.
     String id = videoId(track.sourceUrl);
-    return id.isEmpty() ? videoId(track.cover) : id;
+    if (!id.isEmpty()) return id;
+    if (DirectAudio.supports(track.sourceUrl)) return "direct:" + track.sourceUrl;
+    return videoId(track.cover);
   }
 
   /** Conserva palabras como live, remix y remastered: pueden indicar versiones distintas. */

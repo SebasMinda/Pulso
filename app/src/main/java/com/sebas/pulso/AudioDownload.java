@@ -16,6 +16,15 @@ public final class AudioDownload {
   private final Set<Call> calls = ConcurrentHashMap.newKeySet();
   private volatile boolean cancelled;
 
+  /** Estado HTTP conservado para distinguir una conexión fallida de un recurso rechazado. */
+  public static final class HttpFailure extends IOException {
+    public final int code;
+    public HttpFailure(int code) {
+      super("HTTP " + code);
+      this.code = code;
+    }
+  }
+
   public interface Progress {
     void update(long done, long total);
   }
@@ -55,6 +64,7 @@ public final class AudioDownload {
 
   // Valida la respuesta parcial y lee sus límites y el tamaño total.
   private static long[] range(Response r) throws IOException {
+    if (!r.isSuccessful()) throw new HttpFailure(r.code());
     Matcher m =
         Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)").matcher(r.header("Content-Range", ""));
     if (r.code() != 206 || !m.matches())
@@ -78,6 +88,7 @@ public final class AudioDownload {
         ranged(url, file, progress);
       } catch (IOException e) {
         check();
+        if (e instanceof HttpFailure && ((HttpFailure) e).code == 401) throw e;
         progress.update(0, -1);
         single(url, file, progress);
       }
@@ -142,6 +153,7 @@ public final class AudioDownload {
                           break;
                         } catch (IOException e) {
                           check();
+                          if (e instanceof HttpFailure && (((HttpFailure) e).code == 401 || ((HttpFailure) e).code == 403)) throw e;
                           if (attempt >= 1) throw e;
                         } finally {
                           calls.remove(c);
@@ -201,7 +213,8 @@ public final class AudioDownload {
   private void single(String url, File file, Progress progress) throws IOException {
     Call c = call(url, null, null);
     try (Response r = c.execute()) {
-      if (r.code() != 200 || r.body() == null) throw new IOException("HTTP " + r.code());
+      if (!r.isSuccessful()) throw new HttpFailure(r.code());
+      if (r.code() != 200 || r.body() == null) throw new IOException("Respuesta de audio incompleta");
       long total = r.body().contentLength(), done = 0, last = 0;
       try (InputStream in = r.body().byteStream();
           OutputStream out = new BufferedOutputStream(new FileOutputStream(file), 65536)) {
@@ -225,7 +238,7 @@ public final class AudioDownload {
     }
   }
 
-  // Comprueba la cabecera WebM o MP4 para rechazar respuestas de otro formato.
+  // Comprueba cabeceras de audio habituales y rechaza páginas HTML o respuestas de error.
   private static void validate(File file) throws IOException {
     byte[] head = new byte[12];
     try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
@@ -237,6 +250,13 @@ public final class AudioDownload {
             && (head[2] & 255) == 0xdf
             && (head[3] & 255) == 0xa3;
     boolean mp4 = head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p';
-    if (!webm && !mp4) throw new IOException("La red devolvió una respuesta que no es audio");
+    boolean mp3 = (head[0] == 'I' && head[1] == 'D' && head[2] == '3')
+        || ((head[0] & 255) == 255 && (head[1] & 224) == 224);
+    boolean flac = head[0] == 'f' && head[1] == 'L' && head[2] == 'a' && head[3] == 'C';
+    boolean wav = head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F'
+        && head[8] == 'W' && head[9] == 'A' && head[10] == 'V' && head[11] == 'E';
+    boolean ogg = head[0] == 'O' && head[1] == 'g' && head[2] == 'g' && head[3] == 'S';
+    if (!webm && !mp4 && !mp3 && !flac && !wav && !ogg)
+      throw new IOException("La red devolvió una respuesta que no es audio");
   }
 }

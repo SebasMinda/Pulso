@@ -5,11 +5,13 @@ Reproductor de música personal en español, con biblioteca local, audio de vide
 ## Funciones
 
 - Búsqueda de canciones y artistas en YouTube normal con miniaturas, canal, duración y paginación.
+- Reproducción en línea desde los resultados, con opción de guardar después y cola independiente de la biblioteca.
+- Enlaces HTTPS directos a archivos de audio propios o con permiso, para escuchar o guardar.
 - Lista persistente de descargas, calidad por canción, botón Descargar todo y reintento de fallidas. Cada resultado también permite descargar solo esa canción con la mejor calidad disponible.
 - Agregar enlaces individuales o pegar varios enlaces, uno por línea.
 
 - Reproducción de MP3, M4A, FLAC, WAV y WebM/Opus.
-- Pestañas Biblioteca, Descargas y Ajustes. Reproductor expandible desde la barra inferior mediante gesto o toque. Desliza a la izquierda o a la derecha para cambiar de canción en ambos tamaños.
+- Pestañas Biblioteca, Explorar y Ajustes. Reproductor expandible desde la barra inferior mediante gesto o toque. Desliza a la izquierda o a la derecha para cambiar de canción en ambos tamaños.
 - Modo aleatorio guardado, sin repetir canciones dentro de cada vuelta y con historial para Anterior.
 - Portadas de los nuevos videos descargados, portadas incrustadas de archivos importados y elección manual de una imagen.
 - Portadas guardadas en el teléfono para escucharlas sin internet.
@@ -36,7 +38,7 @@ Pulso 0.1 usaba una firma de prueba cuya clave no se conservó. La distribución
 
 1. Pulsa **+ Importar** y selecciona tus canciones.
 2. En Biblioteca, toca una canción para escucharla. Desliza la barrita inferior hacia arriba para abrir el reproductor y hacia abajo para reducirlo. Puedes activar Aleatorio dentro del reproductor. Concede el permiso de notificaciones si quieres los controles fuera de la app.
-3. En Descargas, busca una canción o artista y pulsa **Seleccionar** en el video elegido. Escoge **Agregar al listado** o **Descargar solo esta** para usar automáticamente la mejor calidad disponible. Abre **Tu lista** para ver tus pendientes. Abre **Por enlace** para pegar un enlace o usar **Pegar varios enlaces**. También puedes compartir un enlace desde YouTube.
+3. En Explorar, busca una canción o artista y pulsa **Escuchar**. Puedes descargarla más tarde desde **Guardar** en el reproductor o **Descargar** en el resultado. Escoge **Agregar al listado** o **Descargar solo esta** para usar automáticamente la mejor calidad disponible. Abre **Tu lista** para ver tus pendientes. Abre **Por enlace** para pegar un enlace o usar **Pegar varios enlaces**. También puedes compartir un enlace desde YouTube.
 4. Revisa tu lista y cambia **Calidad** en cada canción si quieres. Pulsa **Descargar todo** y mantén Pulso abierta. **Detener descargas** conserva lo terminado y permite reiniciar lo pendiente. Las fallidas quedan en la lista para reintentar. Las descargadas se quitan automáticamente de la lista y aparecen en la biblioteca.
 5. Con **⋮ → Guardar una copia…** puedes copiar una descarga a una carpeta del teléfono.
 6. En **Ajustes → Actualizaciones**, pulsa **Buscar actualizaciones**. Si hay una versión nueva, acepta su descarga y confirma la instalación. **Avisar al abrir Pulso** consulta como máximo una vez al día mientras abres la app.
@@ -56,7 +58,7 @@ Convertir audio comprimido a FLAC no recupera información perdida. Puedes impor
 - Las calidades y videos disponibles dependen de YouTube. Si desaparece la calidad elegida, se pide cambiarla desde **Calidad**; no se sustituye silenciosamente.
 - Las descargas antiguas sin imagen guardada pueden usar **⋮ → Elegir portada…**. No se consulta automáticamente una portada de álbum por nombre.
 - La imagen de YouTube es la miniatura del video y puede no ser una portada oficial del álbum.
-- YouTube puede cambiar su sistema o restringir videos. Se rechazan respuestas que no sean audio; no se eluden inicios de sesión ni protección de contenido.
+- YouTube puede cambiar su sistema o restringir videos. Ante un HTTP 403 se solicita un enlace temporal nuevo una sola vez; si se mantiene el rechazo no se intenta eludirlo. Se rechazan respuestas que no sean audio; no se eluden inicios de sesión ni protección de contenido.
 - Quitar una canción de la biblioteca no borra su archivo. Desinstalar borra las descargas privadas: exporta lo que quieras conservar antes de hacerlo.
 - Las actualizaciones requieren confirmación. Se comprueban tamaño, SHA-256, identidad, versión y firma del APK.
 - Los duplicados se reconocen por el mismo archivo o identificador de video. En descargas antiguas se aprovecha la miniatura original cuando existe. Nombre y artista solo indican un posible duplicado. No se compara la señal de audio: grabaciones con nombres distintos y videos diferentes pueden requerir revisión manual.

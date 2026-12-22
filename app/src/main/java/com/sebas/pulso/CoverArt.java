@@ -135,7 +135,7 @@ public final class CoverArt {
           }
         } else if ("content".equals(uri.getScheme()))
           data = read(context.getContentResolver().openInputStream(uri));
-      } else {
+      } else if (!DirectAudio.supports(t.uri) && SongDuplicates.videoId(t.uri).isEmpty()) {
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
           retriever.setDataSource(context, Uri.parse(t.uri));

@@ -70,6 +70,10 @@ public class AudioDownloadTest {
       requests.incrementAndGet();
       OutputStream out = client.getOutputStream();
       if (range == null) singles.incrementAndGet();
+      if (mode.equals("forbidden") || (mode.equals("rangeForbidden") && range != null)) {
+        headers(out, 403, 0, "");
+        return;
+      }
       if (range != null && !mode.equals("ignore")) {
         String[] b = range.substring(6).split("-");
         int start = Integer.parseInt(b[0]),
@@ -183,6 +187,36 @@ public class AudioDownloadTest {
     verify();
     assertTrue(failedOnce.get());
     assertEquals(0, singles.get());
+  }
+
+  @Test
+  public void forbiddenRangeUsesPlainHttpDownload() throws Exception {
+    mode = "rangeForbidden";
+    task().download(url(), output, (d, t) -> {});
+    verify();
+    assertEquals(1, singles.get());
+  }
+
+  @Test
+  public void forbiddenResourcePreservesHttpCodeAndDeletesPartial() throws Exception {
+    mode = "forbidden";
+    try {
+      task().download(url(), output, (d, t) -> {});
+      fail("Should reject HTTP 403");
+    } catch (AudioDownload.HttpFailure expected) {
+      assertEquals(403, expected.code);
+    }
+    assertEquals(2, requests.get());
+    assertFalse(output.exists());
+  }
+
+  @Test
+  public void acceptsDirectMp3() throws Exception {
+    audio[0] = 'I';
+    audio[1] = 'D';
+    audio[2] = '3';
+    task().download(url(), output, (d, t) -> {});
+    verify();
   }
 
   @Test

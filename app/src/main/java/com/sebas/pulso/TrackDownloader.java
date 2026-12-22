@@ -51,31 +51,52 @@ public final class TrackDownloader {
    * correctamente.
    */
   public Track download(DownloadQueue.Entry entry, Progress progress) throws Exception {
-    File partial = null;
-    try {
-      StreamInfo info = StreamInfo.getInfo(ServiceList.YouTube, entry.url);
-      checkCancellation();
-      AudioStream audio = entry.quality.resolve(AudioChoice.available(info.getAudioStreams()));
-      File destination = destination(entry.title, audio.getFormat().getSuffix());
-      partial = new File(destination + ".part");
-      AudioDownload task = new AudioDownload(Net.CLIENT);
-      activeDownload = task;
-      // Cubre la carrera en la que se pulsó Detener justo antes de asignar la tarea.
-      if (cancelled) task.cancel();
-      long startedAtNanos = System.nanoTime();
-      task.download(
-          audio.getContent(),
-          partial,
-          (bytes, total) -> progress.update(bytes, total, startedAtNanos));
-      checkCancellation();
-      if (!partial.renameTo(destination)) throw new IOException("No se pudo guardar.");
-      return new Track(
-          entry.title, destination.toURI().toString(), entry.cover, entry.artist, entry.url);
-    } catch (Exception failure) {
-      if (partial != null) partial.delete();
-      throw failure;
-    } finally {
-      activeDownload = null;
+    // Un flujo temporal puede haber caducado: vuelve a consultar la misma calidad una vez.
+    // Si el servidor vuelve a denegar el acceso, no se insiste ni se cambia de origen.
+    boolean direct = DirectAudio.supports(entry.url) && "direct".equals(entry.quality.id);
+    for (int attempt = 0; ; attempt++) {
+      File partial = null;
+      try {
+        checkCancellation();
+        String address, suffix;
+        if (direct) {
+          address = entry.url;
+          suffix = DirectAudio.suffix(address);
+        } else {
+          StreamInfo info = StreamInfo.getInfo(ServiceList.YouTube, entry.url);
+          checkCancellation();
+          AudioStream audio = entry.quality.resolve(AudioChoice.available(info.getAudioStreams()));
+          address = audio.getContent();
+          suffix = audio.getFormat().getSuffix();
+        }
+        File destination = destination(entry.title, suffix);
+        partial = new File(destination + ".part");
+        AudioDownload task = new AudioDownload(Net.CLIENT);
+        activeDownload = task;
+        if (cancelled) task.cancel();
+        long startedAtNanos = System.nanoTime();
+        task.download(
+            address,
+            partial,
+            (bytes, total) -> progress.update(bytes, total, startedAtNanos));
+        checkCancellation();
+        if (!partial.renameTo(destination)) throw new IOException("No se pudo guardar.");
+        return new Track(
+            entry.title, destination.toURI().toString(), entry.cover, entry.artist, entry.url);
+      } catch (AudioDownload.HttpFailure failure) {
+        checkCancellation();
+        if (!direct && failure.code == 403 && attempt == 0) {
+          progress.update(0, -1, System.nanoTime());
+          continue;
+        }
+        if (failure.code == 403 || failure.code == 401)
+          throw new IOException("El servidor no autoriza este audio (HTTP " + failure.code
+              + "). Vuelve a intentar más tarde o elige otro audio disponible.", failure);
+        throw failure;
+      } finally {
+        if (partial != null) partial.delete();
+        activeDownload = null;
+      }
     }
   }
 

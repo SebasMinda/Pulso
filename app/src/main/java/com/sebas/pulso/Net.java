@@ -19,7 +19,10 @@ public final class Net extends Downloader {
   @Override
   public Response execute(Request req) throws IOException {
     okhttp3.Request.Builder b =
-        new okhttp3.Request.Builder().url(req.url()).header("User-Agent", "Mozilla/5.0");
+        new okhttp3.Request.Builder().url(req.url());
+    // Conserva las cabeceras reales que pide el extractor (sin duplicar User-Agent).
+    boolean hasAgent = req.headers().keySet().stream().anyMatch(k -> k.equalsIgnoreCase("User-Agent"));
+    if (!hasAgent) b.header("User-Agent", "Pulso/" + BuildConfig.VERSION_NAME);
     req.headers().forEach((k, vs) -> vs.forEach(v -> b.addHeader(k, v)));
     byte[] data = req.dataToSend();
     b.method(

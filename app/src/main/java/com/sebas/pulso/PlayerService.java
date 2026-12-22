@@ -8,12 +8,23 @@ import android.media.session.*;
 import android.net.Uri;
 import android.os.*;
 import java.util.*;
+import java.io.IOException;
+import java.util.concurrent.*;
+import org.schabi.newpipe.extractor.ServiceList;
+import org.schabi.newpipe.extractor.stream.AudioStream;
+import org.schabi.newpipe.extractor.stream.StreamInfo;
 
 /** Reproduce canciones en segundo plano y ofrece controles en la notificación de Android. */
 public class PlayerService extends Service {
   public static PlayerService instance;
   public final ArrayList<Track> queue = new ArrayList<>();
   private MediaPlayer player;
+  private final ArrayList<Track> libraryQueue = new ArrayList<>();
+  private final ExecutorService streamWorker = Executors.newFixedThreadPool(2);
+  private final Handler main = new Handler(Looper.getMainLooper());
+  private Future<?> streamTask;
+  private boolean online, playWhenReady;
+  private boolean destroyed;
   private MediaSession session;
   private AudioManager audio;
   private AudioFocusRequest focus;
@@ -146,6 +157,13 @@ public class PlayerService extends Service {
 
   // Actualiza la lista conservando la canción actual si todavía existe.
   public void setQueue(List<Track> tracks) {
+    libraryQueue.clear();
+    libraryQueue.addAll(tracks);
+    if (online) return; // Una descarga no interrumpe la canción en línea.
+    replaceQueue(tracks);
+  }
+
+  private void replaceQueue(List<Track> tracks) {
     List<String> before = urls();
     String current = currentTrack() == null ? null : currentTrack().uri;
     queue.clear();
@@ -158,6 +176,25 @@ public class PlayerService extends Service {
           break;
         }
     if (!before.equals(urls())) resetShuffle();
+  }
+
+  public boolean isOnline() {
+    return online && currentTrack() != null;
+  }
+
+  public boolean isPreparing() {
+    return preparing;
+  }
+
+  public boolean willPlay() {
+    return preparing ? playWhenReady : playing();
+  }
+
+  /** La cola de resultados es temporal y no se guarda como biblioteca local. */
+  public void playOnline(List<Track> results, int selected) {
+    online = true;
+    replaceQueue(results);
+    playInternal(selected, true);
   }
 
   public Track currentTrack() {
@@ -197,6 +234,10 @@ public class PlayerService extends Service {
   }
 
   public void play(int n) {
+    if (online) {
+      online = false;
+      replaceQueue(libraryQueue);
+    }
     playInternal(n, true);
   }
 
@@ -204,55 +245,114 @@ public class PlayerService extends Service {
   private void playInternal(int n, boolean selected) {
     if (n < 0 || n >= queue.size()) return;
     if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-      error = "Otra aplicación está usando el audio.";
+      failCurrent("Otra aplicación está usando el audio.");
       return;
     }
+    cancelStreamTask();
     if (player != null) player.release();
     index = n;
     if (selected) resetShuffle();
     preparing = true;
+    playWhenReady = true;
     error = "";
-    player = new MediaPlayer();
-    player.setAudioAttributes(
+    final Track track = queue.get(index);
+    final boolean fromInternet = online;
+    final MediaPlayer pending = new MediaPlayer();
+    player = pending;
+    pending.setAudioAttributes(
         new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build());
-    player.setOnPreparedListener(
+    pending.setOnPreparedListener(
         p -> {
+          if (p != player) return;
           preparing = false;
-          p.start();
+          if (playWhenReady) p.start();
           update();
         });
-    player.setOnCompletionListener(
+    pending.setOnCompletionListener(
         p -> {
+          if (p != player) return;
           if (shuffle || index + 1 < queue.size()) next();
           else pause();
         });
-    player.setOnErrorListener(
+    pending.setOnErrorListener(
         (p, w, e) -> {
-          preparing = false;
-          error = "No se pudo reproducir este archivo. Prueba otra canción.";
-          p.release();
-          player = null;
-          stopForeground(STOP_FOREGROUND_REMOVE);
+          if (p == player) failCurrent(fromInternet
+              ? "No se pudo reproducir en línea. Comprueba la conexión o elige otro resultado."
+              : "No se pudo reproducir este archivo. Prueba otra canción.");
           return true;
         });
-    try {
-      player.setDataSource(this, Uri.parse(queue.get(index).uri));
+    if (fromInternet) {
+      // La dirección real se obtiene justo antes de reproducir y nunca se persiste.
       update();
-      player.prepareAsync();
-    } catch (Exception e) {
-      preparing = false;
-      error = "No se puede abrir el archivo. Vuelve a importarlo.";
-      player.release();
-      player = null;
-      stopForeground(STOP_FOREGROUND_REMOVE);
+      streamTask = streamWorker.submit(() -> {
+        try {
+          String address;
+          Track details;
+          if (DirectAudio.supports(track.sourceUrl)) {
+            address = track.sourceUrl;
+            details = track;
+          } else {
+            StreamInfo info = StreamInfo.getInfo(ServiceList.YouTube, track.sourceUrl);
+            List<AudioStream> available = AudioChoice.available(info.getAudioStreams());
+            if (available.isEmpty()) throw new IOException("No hay audio compatible.");
+            address = available.get(0).getContent();
+            String cover = info.getThumbnails().isEmpty() ? track.cover
+                : info.getThumbnails().get(info.getThumbnails().size() - 1).getUrl();
+            details = new Track(info.getName(), track.uri, cover, info.getUploaderName(), track.sourceUrl);
+          }
+          main.post(() -> {
+            if (!destroyed && player == pending) {
+              queue.set(index, details);
+              openSource(pending, address, true);
+            }
+          });
+        } catch (Exception e) {
+          main.post(() -> {
+            if (!destroyed && player == pending)
+              failCurrent("No se pudo obtener el audio en línea. Puede no estar disponible.");
+          });
+        }
+      });
+    } else {
+      openSource(pending, track.uri, false);
     }
   }
 
+  private void openSource(MediaPlayer pending, String address, boolean remote) {
+    try {
+      if (remote) pending.setDataSource(address);
+      else pending.setDataSource(this, Uri.parse(address));
+      update();
+      pending.prepareAsync();
+    } catch (Exception e) {
+      failCurrent(remote ? "No se pudo abrir el audio en línea."
+          : "No se puede abrir el archivo. Vuelve a importarlo.");
+    }
+  }
+
+  private void cancelStreamTask() {
+    if (streamTask != null) streamTask.cancel(true);
+    streamTask = null;
+  }
+
+  private void failCurrent(String message) {
+    cancelStreamTask();
+    preparing = false;
+    playWhenReady = false;
+    error = message;
+    if (player != null) player.release();
+    player = null;
+    audio.abandonAudioFocusRequest(focus);
+    session.setPlaybackState(new PlaybackState.Builder()
+        .setState(PlaybackState.STATE_ERROR, 0, 0f).setErrorMessage(message).build());
+    stopForeground(STOP_FOREGROUND_REMOVE);
+  }
+
   public void toggle() {
-    if (playing()) pause();
+    if (willPlay()) pause();
     else resume();
   }
 
@@ -261,18 +361,20 @@ public class PlayerService extends Service {
     if (player == null) {
       if (!queue.isEmpty()) {
         if (shuffle) next();
-        else play(Math.max(index, 0));
+        else playInternal(Math.max(index, 0), true);
       }
       return;
     }
-    if (!preparing && audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-      player.start();
+    if (audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+      playWhenReady = true;
+      if (!preparing) player.start();
       update();
     }
   }
 
   // Pausa el audio y actualiza los controles.
   public void pause() {
+    playWhenReady = false;
     if (player != null && !preparing && player.isPlaying()) player.pause();
     update();
   }
@@ -341,13 +443,15 @@ public class PlayerService extends Service {
                     | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                     | PlaybackState.ACTION_SEEK_TO)
             .setState(
-                playing() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, position(), 1)
+                preparing && playWhenReady ? PlaybackState.STATE_BUFFERING
+                    : playing() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                position(), playing() ? 1 : 0)
             .build());
     Notification n =
         new Notification.Builder(this, "player")
             .setSmallIcon(com.sebas.pulso.R.drawable.icon)
             .setContentTitle(title())
-            .setContentText("Pulso · Tu música")
+            .setContentText(preparing ? "Cargando audio…" : isOnline() ? "Pulso · En línea" : "Pulso · Biblioteca")
             .setLargeIcon(artwork)
             .setContentIntent(
                 PendingIntent.getActivity(
@@ -358,10 +462,10 @@ public class PlayerService extends Service {
                     .build())
             .addAction(
                 new Notification.Action.Builder(
-                        playing()
+                        willPlay()
                             ? android.R.drawable.ic_media_pause
                             : android.R.drawable.ic_media_play,
-                        playing() ? "Pausar" : "Reproducir",
+                        willPlay() ? "Pausar" : "Reproducir",
                         action("toggle"))
                     .build())
             .addAction(
@@ -373,7 +477,7 @@ public class PlayerService extends Service {
                     .setMediaSession(session.getSessionToken())
                     .setShowActionsInCompactView(0, 1, 2))
             .setOnlyAlertOnce(true)
-            .setOngoing(playing())
+            .setOngoing(willPlay())
             .build();
     startForeground(1, n);
   }
@@ -381,6 +485,10 @@ public class PlayerService extends Service {
   // Libera el reproductor, el control del audio y la sesión multimedia.
   @Override
   public void onDestroy() {
+    destroyed = true;
+    cancelStreamTask();
+    streamWorker.shutdownNow();
+    main.removeCallbacksAndMessages(null);
     unregisterReceiver(noisy);
     if (player != null) player.release();
     audio.abandonAudioFocusRequest(focus);

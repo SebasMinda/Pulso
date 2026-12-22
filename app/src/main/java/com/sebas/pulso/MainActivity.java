@@ -61,7 +61,9 @@ public class MainActivity extends Activity {
   private int selectedTab;
   private boolean navigationReady;
   private ImageView playerCover, miniCover;
-  private TextView artist, miniTitle, libraryCount;
+  private TextView artist, miniTitle, miniSubtitle, libraryCount;
+  private Button saveOnlineButton;
+  private final Set<Button> primaryButtons = Collections.newSetFromMap(new WeakHashMap<>());
   private Button duplicatesButton;
   private Button miniPlay;
   private Button shuffleButton;
@@ -169,7 +171,10 @@ public class MainActivity extends Activity {
   private void paintBackground(View v, int role, boolean round) {
     GradientDrawable d = new GradientDrawable();
     d.setColor(themeColor(role));
-    if (round) d.setCornerRadius(dp(18));
+    if (round) {
+      d.setCornerRadius(dp(14));
+      if (role == CARD) d.setStroke(dp(1), ThemePalette.mix(palette.card(), ThemePalette.foreground(palette.background), .08f));
+    }
     v.setBackground(d);
   }
 
@@ -180,23 +185,10 @@ public class MainActivity extends Activity {
   private GradientDrawable metallicRed(boolean selected) {
     int base =
         selected ? ThemePalette.mix(palette.background, palette.button, .35f) : palette.button;
-    int[] shades =
-        palette.original()
-            ? (selected
-                ? new int[] {0xff3c1c1f, 0xff2a0f14, 0xff1b0c0f}
-                : new int[] {0xff6f2731, RED, 0xff300d15})
-            : new int[] {
-              ThemePalette.mix(base, Color.WHITE, .16f),
-              base,
-              ThemePalette.mix(base, Color.BLACK, .30f)
-            };
-    GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, shades);
-    d.setCornerRadius(dp(18));
-    d.setStroke(
-        dp(1),
-        palette.original()
-            ? (selected ? 0xff755f3a : 0xff7f4243)
-            : ThemePalette.mix(base, selected ? palette.accent : Color.WHITE, .32f));
+    GradientDrawable d = new GradientDrawable();
+    d.setColor(base);
+    d.setCornerRadius(dp(13));
+    d.setStroke(dp(1), ThemePalette.mix(base, selected ? palette.accent : ThemePalette.foreground(base), selected ? .40f : .13f));
     return d;
   }
 
@@ -231,16 +223,22 @@ public class MainActivity extends Activity {
   }
 
   private void paintButton(Button b) {
-    b.setTextColor(palette.original() ? 0xfff1e7da : ThemePalette.foreground(palette.button));
+    boolean primary = primaryButtons.contains(b);
+    b.setTextColor(ThemePalette.foreground(primary ? palette.accent : palette.button));
     android.graphics.drawable.StateListDrawable states =
         new android.graphics.drawable.StateListDrawable();
+    GradientDrawable fill = metallicRed(false);
     GradientDrawable disabled = metallicRed(false);
+    if (primary) {
+      fill.setColor(palette.accent);
+      disabled.setColor(palette.accent);
+    }
     disabled.setAlpha(110);
     states.addState(new int[] {-android.R.attr.state_enabled}, disabled);
-    states.addState(new int[] {}, metallicRed(false));
+    states.addState(new int[] {}, fill);
     GradientDrawable mask = new GradientDrawable();
     mask.setColor(Color.WHITE);
-    mask.setCornerRadius(dp(18));
+    mask.setCornerRadius(dp(13));
     b.setBackground(
         new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf((palette.accent & 0xffffff) | 0x26000000),
@@ -252,6 +250,9 @@ public class MainActivity extends Activity {
     Button b = new Button(this);
     b.setText(s);
     b.setAllCaps(false);
+    b.setTextSize(14);
+    b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+    b.setPadding(dp(10), dp(8), dp(10), dp(8));
     themedButtons.add(b);
     paintButton(b);
     b.setOnClickListener(
@@ -259,6 +260,13 @@ public class MainActivity extends Activity {
           pressFeedback(b);
           r.run();
         });
+    return b;
+  }
+
+  private Button primaryButton(String title, Runnable action) {
+    Button b = button(title, action);
+    primaryButtons.add(b);
+    paintButton(b);
     return b;
   }
 
@@ -529,7 +537,7 @@ public class MainActivity extends Activity {
     TextView h = text(title, 30, Color.WHITE);
     h.setTypeface(null, Typeface.BOLD);
     root.addView(h);
-    root.addView(text(subtitle, 14, MUTED));
+    if (!subtitle.isEmpty()) root.addView(text(subtitle, 14, MUTED));
   }
 
   // Cambia entre Biblioteca, Descargas y Ajustes.
@@ -744,7 +752,7 @@ public class MainActivity extends Activity {
   /** Pantalla que muestra las canciones guardadas y el botón de importación. */
   private void buildLibraryPage(FrameLayout container) {
     page(PAGE_LIBRARY, container);
-    heading("Tu biblioteca", "Tus canciones, siempre contigo.");
+    heading("Tu biblioteca", "Música guardada en tu teléfono");
     LinearLayout libraryRow = new LinearLayout(this);
     libraryRow.setGravity(Gravity.CENTER_VERTICAL);
     root.addView(libraryRow);
@@ -756,7 +764,7 @@ public class MainActivity extends Activity {
     songs = new LinearLayout(this);
     songs.setOrientation(LinearLayout.VERTICAL);
     root.addView(songs);
-    root.addView(text("MP3 · M4A · FLAC · WAV · WebM/Opus", 11, MUTED));
+
     renderSongs();
   }
 
@@ -833,7 +841,7 @@ public class MainActivity extends Activity {
             () -> {
               if (player != null) player.previous();
             });
-    play = button("Reproducir", this::togglePlayback);
+    play = primaryButton("Reproducir", this::togglePlayback);
     Button next =
         button(
             "▶",
@@ -856,13 +864,20 @@ public class MainActivity extends Activity {
                 refreshShuffle();
               }
             });
-    box.addView(shuffleButton, new LinearLayout.LayoutParams(-1, dp(48)));
+    LinearLayout extras = new LinearLayout(this);
+    extras.addView(shuffleButton, new LinearLayout.LayoutParams(0, dp(48), 1));
+    saveOnlineButton = button("↓ Guardar", this::downloadCurrentOnline);
+    saveOnlineButton.setVisibility(View.GONE);
+    LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(0, dp(48), 1);
+    saveParams.leftMargin = dp(8);
+    extras.addView(saveOnlineButton, saveParams);
+    box.addView(extras);
   }
 
   /** Apariencia, actualizaciones e información de la aplicación. */
   private void buildSettingsPage(FrameLayout container) {
     page(PAGE_SETTINGS, container);
-    heading("Ajustes", "Pulso, a tu manera.");
+    heading("Ajustes", "");
     buildAppearance();
     LinearLayout updates = section();
     updates.addView(text("Actualizaciones", 21, Color.WHITE));
@@ -905,13 +920,23 @@ public class MainActivity extends Activity {
     miniCover = cover(44);
     miniPlayer.addView(miniCover);
     miniCover.setOnClickListener(v -> setPlayerExpanded(true, true));
-    miniTitle = text("Elige una canción", 13, Color.WHITE);
+    LinearLayout miniLabels = new LinearLayout(this);
+    miniLabels.setOrientation(LinearLayout.VERTICAL);
+    miniLabels.setPadding(dp(12), 0, dp(8), 0);
+    miniPlayer.addView(miniLabels, new LinearLayout.LayoutParams(0, -2, 1));
+    miniLabels.setOnClickListener(v -> setPlayerExpanded(true, true));
+    miniTitle = text("Elige una canción", 14, Color.WHITE);
+    miniTitle.setTypeface(null, Typeface.BOLD);
     miniTitle.setMaxLines(1);
     miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-    miniTitle.setPadding(dp(12), 0, dp(8), 0);
-    miniPlayer.addView(miniTitle, new LinearLayout.LayoutParams(0, -2, 1));
+    miniTitle.setPadding(0, 0, 0, 0);
+    miniLabels.addView(miniTitle);
+    miniSubtitle = text("Biblioteca", 11, MUTED);
+    miniSubtitle.setPadding(0, dp(3), 0, 0);
+    miniSubtitle.setMaxLines(1);
+    miniLabels.addView(miniSubtitle);
     miniTitle.setOnClickListener(v -> setPlayerExpanded(true, true));
-    miniPlay = button("▶", this::togglePlayback);
+    miniPlay = primaryButton("▶", this::togglePlayback);
     miniPlay.setContentDescription("Reproducir o pausar");
     miniPlayer.addView(miniPlay, new LinearLayout.LayoutParams(dp(56), dp(48)));
   }
@@ -921,8 +946,8 @@ public class MainActivity extends Activity {
     LinearLayout navigation = new LinearLayout(this);
     navigation.setPadding(dp(4), dp(2), dp(4), dp(8));
     shell.addView(navigation);
-    String[] labels = {"Biblioteca", "Descargas", "Ajustes"};
-    String[] icons = {"♫", "↓", "⚙"};
+    String[] labels = {"Biblioteca", "Explorar", "Ajustes"};
+    String[] icons = {"♫", "⌕", "⚙"};
     int[] destinations = {PAGE_LIBRARY, PAGE_DOWNLOADS, PAGE_SETTINGS};
     for (int i = 0; i < 3; i++) {
       final int tab = destinations[i];
@@ -956,7 +981,7 @@ public class MainActivity extends Activity {
       ImageView art = cover(100);
       empty.addView(art);
       empty.addView(text("Tu próxima canción te espera", 19, Color.WHITE));
-      empty.addView(text("Importa música o añade un enlace en Descargas.", 14, MUTED));
+      empty.addView(text("Importa música o añade un enlace en Explorar.", 14, MUTED));
       songs.addView(empty);
       return;
     }
@@ -1252,7 +1277,8 @@ public class MainActivity extends Activity {
   // Acepta enlaces de videos de YouTube y los convierte a una dirección común.
   private String normalize(String raw) {
     java.util.regex.Matcher m = java.util.regex.Pattern.compile("https?://[^\\s]+").matcher(raw);
-    if (!m.find()) throw new IllegalArgumentException("Pega un enlace válido de YouTube.");
+    if (!m.find()) throw new IllegalArgumentException("Pega un enlace de YouTube o HTTPS de audio directo.");
+    if (DirectAudio.supports(m.group())) return m.group();
     Uri u = Uri.parse(m.group());
     String host = u.getHost();
     String id = null;
@@ -1267,13 +1293,13 @@ public class MainActivity extends Activity {
         id = p.get(1);
     }
     if (id == null || !id.matches("[A-Za-z0-9_-]{11}"))
-      throw new IllegalArgumentException("Usa el enlace de un video de YouTube normal.");
+      throw new IllegalArgumentException("Usa un video de YouTube o un enlace HTTPS a un archivo de audio.");
     return "https://www.youtube.com/watch?v=" + id;
   }
 
   // Construye la búsqueda y la lista de descargas; recupera los pendientes.
   private void buildDownloads() {
-    heading("Descargas", "Busca tu próxima canción.");
+    heading("Explorar", "Escucha en línea o guarda tu música.");
     buildSearchPanel();
     buildDownloadProgressPanel();
     buildResultsPanel();
@@ -1286,11 +1312,12 @@ public class MainActivity extends Activity {
   /** Buscador y botones para abrir los paneles plegados. */
   private void buildSearchPanel() {
     LinearLayout find = section();
-    find.addView(text("Buscar en YouTube", 21, Color.WHITE));
+
     query = field("Canción o artista");
+    query.setMinHeight(dp(48));
     query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
     find.addView(query);
-    searchButton = button("Buscar", () -> search(false));
+    searchButton = primaryButton("Buscar música", () -> search(false));
     spacedButton(find, searchButton);
     query.setOnEditorActionListener(
         (v, action, event) -> {
@@ -1342,11 +1369,13 @@ public class MainActivity extends Activity {
   private void buildLinksPanel() {
     linksPanel = section();
     linksPanel.addView(text("También por enlace", 19, Color.WHITE));
-    link = field("https://youtu.be/…");
+    link = field("YouTube o enlace HTTPS de audio");
     link.setInputType(
         android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
     linksPanel.addView(link);
+    linksPanel.addView(text("También admite enlaces directos a MP3, M4A, FLAC, WAV, Ogg y WebM.", 12, MUTED));
     download = button("Agregar enlace a la lista", () -> prepareLink(link.getText().toString()));
+    spacedButton(linksPanel, primaryButton("▶ Escuchar enlace", this::listenToLink));
     spacedButton(linksPanel, download);
     spacedButton(linksPanel, button("Pegar varios enlaces…", this::pasteLinks));
     linksPanel.setVisibility(View.GONE);
@@ -1361,7 +1390,7 @@ public class MainActivity extends Activity {
     queueRows = new LinearLayout(this);
     queueRows.setOrientation(LinearLayout.VERTICAL);
     queuePanel.addView(queueRows);
-    downloadAll = button("Descargar todo", this::startBatch);
+    downloadAll = primaryButton("Descargar todo", this::startBatch);
     spacedButton(queuePanel, downloadAll);
     queuePanel.setVisibility(View.GONE);
   }
@@ -1484,7 +1513,7 @@ public class MainActivity extends Activity {
       item.addView(text(state, 12, MUTED));
       LinearLayout actions = new LinearLayout(this);
       item.addView(actions);
-      if (!DownloadQueue.DONE.equals(e.state)) {
+      if (!DownloadQueue.DONE.equals(e.state) && !DirectAudio.supports(e.url)) {
         Button quality = button("Calidad", () -> prepareVideo(e.url, e));
         actions.addView(quality, new LinearLayout.LayoutParams(0, dp(48), 1));
         queueButtons.add(quality);
@@ -1596,13 +1625,13 @@ public class MainActivity extends Activity {
     for (StreamInfoItem v : searchVideos) {
       LinearLayout item = new LinearLayout(this);
       item.setOrientation(LinearLayout.VERTICAL);
-      item.setPadding(0, dp(10), 0, dp(16));
+      item.setPadding(0, dp(12), 0, dp(12));
       searchRows.addView(item);
       LinearLayout top = new LinearLayout(this);
       top.setGravity(Gravity.CENTER_VERTICAL);
       item.addView(top);
       ImageView image = cover(88);
-      image.setLayoutParams(new LinearLayout.LayoutParams(dp(112), dp(70)));
+      image.setLayoutParams(new LinearLayout.LayoutParams(dp(84), dp(68)));
       top.addView(image);
       covers.bind(
           image,
@@ -1612,7 +1641,8 @@ public class MainActivity extends Activity {
       labels.setOrientation(LinearLayout.VERTICAL);
       labels.setPadding(dp(12), 0, 0, 0);
       top.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-      TextView title = text(v.getName(), 14, Color.WHITE);
+      TextView title = text(v.getName(), 15, Color.WHITE);
+      title.setTypeface(null, Typeface.BOLD);
       title.setMaxLines(3);
       title.setEllipsize(android.text.TextUtils.TruncateAt.END);
       labels.addView(title);
@@ -1623,23 +1653,88 @@ public class MainActivity extends Activity {
                   + duration(v.getDuration()),
               12,
               MUTED));
-      spacedButton(
-          item,
-          button(
-              "Seleccionar",
-              () ->
-                  new AlertDialog.Builder(this)
-                      .setTitle(v.getName())
-                      .setItems(
-                          new String[] {"Agregar al listado", "Descargar solo esta"},
-                          (d, w) -> prepareVideo(v.getUrl(), null, w == 1))
-                      .setNegativeButton("Cancelar", null)
-                      .show()));
+      top.setOnClickListener(view -> playSearchResult(v));
+      LinearLayout actions = new LinearLayout(this);
+      Button listen = primaryButton("▶ Escuchar", () -> playSearchResult(v));
+      Button save = button("↓ Descargar", () -> chooseDownload(v.getUrl(), v.getName()));
+      LinearLayout.LayoutParams listenParams = new LinearLayout.LayoutParams(0, dp(44), 1);
+      listenParams.rightMargin = dp(6);
+      actions.addView(listen, listenParams);
+      LinearLayout.LayoutParams downloadParams = new LinearLayout.LayoutParams(0, dp(44), 1);
+      downloadParams.leftMargin = dp(6);
+      actions.addView(save, downloadParams);
+      LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-1, -2);
+      actionParams.topMargin = dp(8);
+      item.addView(actions, actionParams);
+      View divider = new View(this);
+      background(divider, BG, false);
+      searchRows.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
     }
     moreResults.setVisibility(
         org.schabi.newpipe.extractor.Page.isValid(nextSearchPage) && searchVideos.size() < 200
             ? View.VISIBLE
             : View.GONE);
+  }
+
+  private Track onlineTrack(StreamInfoItem item) {
+    return new Track(item.getName(), item.getUrl(), thumbnail(item.getThumbnails()),
+        item.getUploaderName(), item.getUrl());
+  }
+
+  private void playSearchResult(StreamInfoItem selected) {
+    if (player == null) {
+      toast("El reproductor todavía se está iniciando.");
+      return;
+    }
+    Track track = onlineTrack(selected);
+    SongDuplicates.Match existing = SongDuplicates.find(tracks, track);
+    if (existing != null && existing.exact) {
+      playLibraryTrack(existing.track);
+    } else {
+      List<Track> results = new ArrayList<>();
+      for (StreamInfoItem item : searchVideos) results.add(onlineTrack(item));
+      int index = searchVideos.indexOf(selected);
+      startService(new Intent(this, PlayerService.class));
+      player.playOnline(results, index);
+    }
+    refreshPlaybackUi();
+    setPlayerExpanded(true, true);
+  }
+
+  private void chooseDownload(String url, String title) {
+    new AlertDialog.Builder(this)
+        .setTitle(title)
+        .setItems(new String[] {"Descargar ahora", "Agregar a la lista"},
+            (dialog, index) -> prepareVideo(url, null, index == 0))
+        .setNegativeButton("Cancelar", null)
+        .show();
+  }
+
+  private void downloadCurrentOnline() {
+    if (player == null || !player.isOnline()) return;
+    Track track = player.currentTrack();
+    selectTab(PAGE_DOWNLOADS);
+    chooseDownload(track.sourceUrl, track.title);
+  }
+
+  private void listenToLink() {
+    if (player == null) return;
+    try {
+      String url = normalize(link.getText().toString());
+      Track candidate = DirectAudio.supports(url)
+          ? new Track(DirectAudio.title(url), url, "", "Audio directo", url)
+          : new Track("Audio en línea", url, "", "YouTube", url);
+      SongDuplicates.Match existing = SongDuplicates.find(tracks, candidate);
+      if (existing != null && existing.exact) playLibraryTrack(existing.track);
+      else {
+        startService(new Intent(this, PlayerService.class));
+        player.playOnline(Collections.singletonList(candidate), 0);
+      }
+      hideKeyboard();
+      setPlayerExpanded(true, true);
+    } catch (IllegalArgumentException e) {
+      toast(e.getMessage());
+    }
   }
 
   // Valida el enlace escrito antes de consultar el video.
@@ -1680,6 +1775,12 @@ public class MainActivity extends Activity {
         showExistingSong(existing.track);
         return;
       }
+    }
+    if (DirectAudio.supports(url)) {
+      DownloadQueue.Entry candidate = new DownloadQueue.Entry(url, DirectAudio.title(url), "", "",
+          DirectAudio.choice(url));
+      acceptAudioQuality(candidate, editing, direct);
+      return;
     }
     lookupBusy = true;
     controls();
@@ -1812,7 +1913,7 @@ public class MainActivity extends Activity {
       toast("Espera a que termine la tarea actual.");
       return;
     }
-    EditText input = field("Un enlace de YouTube por línea");
+    EditText input = field("Un enlace por línea");
     input.setSingleLine(false);
     input.setMinLines(4);
     input.setMaxLines(8);
@@ -1871,6 +1972,10 @@ public class MainActivity extends Activity {
                     downloadStatus("Preparando enlace " + index + "/" + urls.size() + "…");
                 });
             try {
+              if (DirectAudio.supports(url)) {
+                additions.add(new DownloadQueue.Entry(url, DirectAudio.title(url), "", "", DirectAudio.choice(url)));
+                continue;
+              }
               StreamInfo info = StreamInfo.getInfo(ServiceList.YouTube, url);
               List<AudioStream> audio = AudioChoice.available(info.getAudioStreams());
               if (audio.isEmpty()) throw new IOException();
@@ -2149,8 +2254,8 @@ public class MainActivity extends Activity {
       downloadStatus("✓ Canción descargada y guardada en tu biblioteca.");
     } else if (omitted > 0) {
       downloadStatus("Ya tienes esta canción. No se descargó otra copia.");
-    } else {
-      downloadStatus("No se pudo descargar la canción. Puedes seleccionarla para reintentar.");
+    } else if (errors == 0) {
+      downloadStatus("No se descargó ninguna canción.");
     }
   }
 
@@ -2166,6 +2271,7 @@ public class MainActivity extends Activity {
       String s = i.getStringExtra(Intent.EXTRA_TEXT);
       if (s != null) {
         link.setText(s);
+        linksPanel.setVisibility(View.VISIBLE);
         selectTab(PAGE_DOWNLOADS);
       }
     }
@@ -2226,8 +2332,16 @@ public class MainActivity extends Activity {
   private void refreshPlayerLabels() {
     updateAnimatedText(now, player.title());
     updateAnimatedText(miniTitle, player.title());
-    updateAnimatedText(play, player.playing() ? "Pausar" : "Reproducir");
-    updateAnimatedText(miniPlay, player.playing() ? "Ⅱ" : "▶");
+    updateAnimatedText(play, player.willPlay() ? "Pausar" : "Reproducir");
+    updateAnimatedText(miniPlay, player.willPlay() ? "Ⅱ" : "▶");
+    updateAnimatedText(miniSubtitle, player.isPreparing() ? "Cargando audio…" : player.isOnline() ? "En línea" : "Biblioteca");
+    Track current = player.currentTrack();
+    boolean online = player.isOnline() && current != null;
+    SongDuplicates.Match existing = online ? SongDuplicates.find(tracks, current) : null;
+    saveOnlineButton.setVisibility(online ? View.VISIBLE : View.GONE);
+    saveOnlineButton.setEnabled(online && !busy && (existing == null || !existing.exact));
+    String saveLabel = existing != null && existing.exact ? "✓ Guardada" : "↓ Guardar";
+    if (!saveLabel.contentEquals(saveOnlineButton.getText())) saveOnlineButton.setText(saveLabel);
   }
 
   /** Solo vuelve a cargar las imágenes cuando cambia la canción o su portada. */
@@ -2237,7 +2351,8 @@ public class MainActivity extends Activity {
     if (id.equals(shownCover)) return;
     shownCover = id;
     updateAnimatedText(
-        artist, current == null || current.artist.isEmpty() ? "Tu biblioteca" : current.artist);
+        artist, (current == null || current.artist.isEmpty() ? "Tu biblioteca" : current.artist)
+            + (player.isOnline() ? " · En línea" : ""));
     reveal(playerCover, 0, 0);
     reveal(miniCover, 0, 0);
     covers.bind(
@@ -2257,7 +2372,8 @@ public class MainActivity extends Activity {
       seek.setMax(Math.max(player.duration(), 1));
       seek.setProgress(player.position());
     }
-    time.setText(clock(player.position()) + " / " + clock(player.duration()));
+    time.setText(player.isPreparing() ? "Cargando audio…" : clock(player.position()) + " / " + clock(player.duration()));
+    seek.setEnabled(!player.isPreparing());
   }
 
   @Override

@@ -1,3 +1,11 @@
+Pulso 0.19.0
+
+- Explorar permite escuchar canciones en línea antes de descargarlas, con avance, reproducción en segundo plano y controles de música.
+- Guarda la canción que estás escuchando desde el reproductor. El listado en línea no se mezcla con la biblioteca local.
+- Si un enlace temporal devuelve HTTP 403, consulta de nuevo la misma calidad una vez; si el servidor sigue denegando el acceso, muestra el motivo.
+- Reproduce y descarga archivos de audio desde enlaces HTTPS directos autorizados (MP3, M4A, FLAC, WAV, Ogg, Opus y WebM).
+- Navegación, controles, tarjetas, botones y minirreproductor con jerarquía visual renovada; conserva los colores personalizados y el visualizador.
+
 Pulso 0.18.0
 
 - Transición suave de opacidad, tamaño y movimiento entre PULSO y el visualizador al reproducir y pausar.
