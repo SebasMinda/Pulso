@@ -8,21 +8,27 @@ import android.media.session.*;
 import android.net.Uri;
 import android.os.*;
 import java.util.*;
-import java.io.IOException;
-import java.util.concurrent.*;
-import org.schabi.newpipe.extractor.ServiceList;
-import org.schabi.newpipe.extractor.stream.AudioStream;
-import org.schabi.newpipe.extractor.stream.StreamInfo;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.Player;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.DefaultLoadControl;
 
 /** Reproduce canciones en segundo plano y ofrece controles en la notificación de Android. */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public class PlayerService extends Service {
   public static PlayerService instance;
   public final ArrayList<Track> queue = new ArrayList<>();
   private MediaPlayer player;
   private final ArrayList<Track> libraryQueue = new ArrayList<>();
-  private final ExecutorService streamWorker = Executors.newFixedThreadPool(2);
+  private final StreamResolver resolver = new StreamResolver();
+  private ExoPlayer remote;
+  private int generation;
+  private boolean retried;
+  private int resumeAt;
+  private final Runnable timeout = this::recoverStream;
   private final Handler main = new Handler(Looper.getMainLooper());
-  private Future<?> streamTask;
+
   private boolean online, playWhenReady;
   private boolean destroyed;
   private MediaSession session;
@@ -64,6 +70,8 @@ public class PlayerService extends Service {
                 change -> {
                   if (change == AudioManager.AUDIOFOCUS_LOSS
                       || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) pause();
+                  if (remote != null)
+                    remote.setVolume(change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ? .2f : 1f);
                   if (player != null)
                     player.setVolume(
                         change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ? 0.2f : 1f,
@@ -187,7 +195,7 @@ public class PlayerService extends Service {
   }
 
   public boolean willPlay() {
-    return preparing ? playWhenReady : playing();
+    return preparing || remote != null ? playWhenReady : playing();
   }
 
   /** La cola de resultados es temporal y no se guarda como biblioteca local. */
@@ -212,25 +220,38 @@ public class PlayerService extends Service {
   }
 
   public boolean playing() {
+    if (remote != null) return remote.isPlaying();
     return player != null && !preparing && player.isPlaying();
   }
 
   /** Permite visualizar solo este audio. Cero impide capturar la mezcla general del teléfono. */
   public int audioSessionId() {
+    if (remote != null) return Math.max(0, remote.getAudioSessionId());
     return player != null && !preparing ? player.getAudioSessionId() : 0;
   }
 
   public int duration() {
+    if (remote != null) return (int) Math.max(0L, remote.getDuration());
     return player != null && !preparing ? player.getDuration() : 0;
   }
 
   public int position() {
+    if (remote != null) return (int) remote.getCurrentPosition();
     return player != null && !preparing ? player.getCurrentPosition() : 0;
   }
 
   // Cambia la posición del audio cuando el reproductor ya está preparado.
   public void seek(int p) {
-    if (player != null && !preparing) player.seekTo(p);
+    if (remote != null && remote.isCurrentMediaItemSeekable()) {
+      resumeAt = Math.max(0, p);
+      remote.seekTo(resumeAt);
+      if (preparing) armTimeout();
+      update();
+    } else if (player != null && !preparing) player.seekTo(p);
+  }
+
+  public boolean canSeek() {
+    return remote != null ? remote.isCurrentMediaItemSeekable() : player != null && !preparing;
   }
 
   public void play(int n) {
@@ -248,15 +269,22 @@ public class PlayerService extends Service {
       failCurrent("Otra aplicación está usando el audio.");
       return;
     }
-    cancelStreamTask();
+    releaseRemote();
+    resolver.retainPending(online ? queue.get(n).sourceUrl : "");
     if (player != null) player.release();
+    player = null;
     index = n;
     if (selected) resetShuffle();
     preparing = true;
     playWhenReady = true;
     error = "";
     final Track track = queue.get(index);
-    final boolean fromInternet = online;
+    if (online) {
+      retried = false;
+      resumeAt = 0;
+      startRemote(track);
+      return;
+    }
     final MediaPlayer pending = new MediaPlayer();
     player = pending;
     pending.setAudioAttributes(
@@ -279,67 +307,104 @@ public class PlayerService extends Service {
         });
     pending.setOnErrorListener(
         (p, w, e) -> {
-          if (p == player) failCurrent(fromInternet
-              ? "No se pudo reproducir en línea. Comprueba la conexión o elige otro resultado."
-              : "No se pudo reproducir este archivo. Prueba otra canción.");
+          if (p == player) failCurrent("No se pudo reproducir este archivo.");
           return true;
         });
-    if (fromInternet) {
-      // La dirección real se obtiene justo antes de reproducir y nunca se persiste.
-      update();
-      streamTask = streamWorker.submit(() -> {
-        try {
-          String address;
-          Track details;
-          if (DirectAudio.supports(track.sourceUrl)) {
-            address = track.sourceUrl;
-            details = track;
-          } else {
-            StreamInfo info = StreamInfo.getInfo(ServiceList.YouTube, track.sourceUrl);
-            List<AudioStream> available = AudioChoice.available(info.getAudioStreams());
-            if (available.isEmpty()) throw new IOException("No hay audio compatible.");
-            address = available.get(0).getContent();
-            String cover = info.getThumbnails().isEmpty() ? track.cover
-                : info.getThumbnails().get(info.getThumbnails().size() - 1).getUrl();
-            details = new Track(info.getName(), track.uri, cover, info.getUploaderName(), track.sourceUrl);
-          }
-          main.post(() -> {
-            if (!destroyed && player == pending) {
-              queue.set(index, details);
-              openSource(pending, address, true);
-            }
-          });
-        } catch (Exception e) {
-          main.post(() -> {
-            if (!destroyed && player == pending)
-              failCurrent("No se pudo obtener el audio en línea. Puede no estar disponible.");
-          });
-        }
-      });
-    } else {
-      openSource(pending, track.uri, false);
-    }
-  }
-
-  private void openSource(MediaPlayer pending, String address, boolean remote) {
     try {
-      if (remote) pending.setDataSource(address);
-      else pending.setDataSource(this, Uri.parse(address));
+      pending.setDataSource(this, Uri.parse(track.uri));
       update();
       pending.prepareAsync();
     } catch (Exception e) {
-      failCurrent(remote ? "No se pudo abrir el audio en línea."
-          : "No se puede abrir el archivo. Vuelve a importarlo.");
+      failCurrent("No se puede abrir el archivo. Vuelve a importarlo.");
     }
   }
 
-  private void cancelStreamTask() {
-    if (streamTask != null) streamTask.cancel(true);
-    streamTask = null;
+  private void armTimeout() {
+    main.removeCallbacks(timeout);
+    if (playWhenReady) main.postDelayed(timeout, 15000);
+  }
+
+  // Media3 mantiene un búfer de audio y busca la posición solicitada en el archivo remoto.
+  private void startRemote(Track track) {
+    preparing = true;
+    int token = ++generation;
+    armTimeout();
+    update();
+    resolver.get(track).whenComplete((source, failure) -> main.post(() -> {
+      if (destroyed || token != generation) return;
+      if (failure != null) {
+        failCurrent("No se pudo obtener el audio. Pulsa Reproducir para reintentar.");
+        return;
+      }
+      queue.set(index, source.details);
+      DefaultLoadControl buffer = new DefaultLoadControl.Builder()
+          .setBufferDurationsMs(10000, 40000, 650, 1200)
+          .setBackBuffer(15000, false).build();
+      remote = new ExoPlayer.Builder(this).setLoadControl(buffer).build();
+      remote.addListener(new Player.Listener() {
+        @Override public void onPlaybackStateChanged(int state) {
+          if (token != generation) return;
+          if (state == Player.STATE_BUFFERING) {
+            preparing = true;
+            armTimeout();
+          } else if (state == Player.STATE_READY) {
+            preparing = false;
+            main.removeCallbacks(timeout);
+            if (playWhenReady && !shuffle && index + 1 < queue.size())
+              resolver.get(queue.get(index + 1));
+          } else if (state == Player.STATE_ENDED) {
+            preparing = false;
+            main.removeCallbacks(timeout);
+            if (shuffle || index + 1 < queue.size()) next();
+            else pause();
+            return;
+          }
+          update();
+        }
+
+        @Override public void onIsPlayingChanged(boolean playing) {
+          if (token == generation) update();
+        }
+
+        @Override public void onPlayerError(PlaybackException error) {
+          int last = position();
+          main.post(() -> {
+            if (token != generation) return;
+            resumeAt = last;
+            recoverStream();
+          });
+        }
+      });
+      remote.setMediaItem(MediaItem.fromUri(source.address), resumeAt);
+      remote.setPlayWhenReady(playWhenReady);
+      remote.prepare();
+    }));
+  }
+
+  // Un único intento de recuperación conserva tanto la posición como la pausa.
+  private void recoverStream() {
+    if (!isOnline() || destroyed) return;
+    Track track = currentTrack();
+    if (remote != null && position() > 0) resumeAt = position();
+    releaseRemote();
+    resolver.forget(track.sourceUrl);
+    if (retried) {
+      failCurrent("El audio no respondió. Pulsa Reproducir para reintentar.");
+      return;
+    }
+    retried = true;
+    startRemote(track);
+  }
+
+  private void releaseRemote() {
+    generation++;
+    main.removeCallbacks(timeout);
+    if (remote != null) remote.release();
+    remote = null;
   }
 
   private void failCurrent(String message) {
-    cancelStreamTask();
+    releaseRemote();
     preparing = false;
     playWhenReady = false;
     error = message;
@@ -358,6 +423,17 @@ public class PlayerService extends Service {
 
   // Reanuda la música o elige una canción si aún no hay un reproductor.
   public void resume() {
+    if (remote != null || (online && preparing)) {
+      if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return;
+      playWhenReady = true;
+      if (remote != null) {
+        if (remote.getPlaybackState() == Player.STATE_ENDED) remote.seekTo(0);
+        remote.play();
+      }
+      if (preparing) armTimeout();
+      update();
+      return;
+    }
     if (player == null) {
       if (!queue.isEmpty()) {
         if (shuffle) next();
@@ -375,6 +451,8 @@ public class PlayerService extends Service {
   // Pausa el audio y actualiza los controles.
   public void pause() {
     playWhenReady = false;
+    main.removeCallbacks(timeout);
+    if (remote != null) remote.pause();
     if (player != null && !preparing && player.isPlaying()) player.pause();
     update();
   }
@@ -420,7 +498,7 @@ public class PlayerService extends Service {
 
   // Sincroniza título, portada, estado y botones con Android y la notificación.
   private void update() {
-    if (player == null) return;
+    if (player == null && remote == null && !preparing) return;
     Track track = currentTrack();
     String key = track == null ? "empty" : track.uri + "\n" + track.cover;
     if (!key.equals(artworkKey)) {
@@ -486,8 +564,8 @@ public class PlayerService extends Service {
   @Override
   public void onDestroy() {
     destroyed = true;
-    cancelStreamTask();
-    streamWorker.shutdownNow();
+    releaseRemote();
+    resolver.close();
     main.removeCallbacksAndMessages(null);
     unregisterReceiver(noisy);
     if (player != null) player.release();

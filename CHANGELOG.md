@@ -1,3 +1,9 @@
+Pulso 0.19.2
+
+- Streaming con Media3, búfer para retroceder y recuperación de carga en la posición elegida.
+- Prepara el enlace de la siguiente pista en orden normal y reutiliza consultas recientes.
+- Conserva el motor local y la calidad de descarga.
+
 Pulso 0.19.1
 
 - Calidad Máxima automática en nuevas descargas. Prioriza la tasa informada por archivo y revisa mejoras de la misma pista al descargar.

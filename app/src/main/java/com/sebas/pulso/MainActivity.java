@@ -2376,8 +2376,8 @@ public class MainActivity extends Activity {
       seek.setMax(Math.max(player.duration(), 1));
       seek.setProgress(player.position());
     }
-    time.setText(player.isPreparing() ? "Cargando audio…" : clock(player.position()) + " / " + clock(player.duration()));
-    seek.setEnabled(!player.isPreparing());
+    time.setText((player.isPreparing() ? "Cargando…  " : "") + clock(player.position()) + " / " + clock(player.duration()));
+    seek.setEnabled(player.canSeek());
   }
 
   @Override
